@@ -3,11 +3,9 @@
 Shows the song that just started in Spotify on your SteelSeries OLED screen, using the
 [GameSense SDK](https://github.com/SteelSeries/gamesense-sdk).
 
-```
-        Regular
-     Lil Uzi Vert
-       LOSSLESS
-```
+![Two example screens: a short title at double size, and a long title wrapped onto two lines](docs/preview.png)
+
+*Rendered by the script's own drawing code at the Arctis Nova Pro base station's 128×52 resolution, scaled up 4×.*
 
 - Song title (big and bold when it fits), artist, and your Spotify streaming quality
   (e.g. `LOSSLESS`, `VERY HIGH 320KBPS`) in a tiny font
@@ -31,6 +29,8 @@ gamesense-spotify/
 │                     # setting, talks to SteelSeries GG, shows each song for 8 s then clears
 ├── oled_screen.py    # Screen drawing only: pixel fonts, layout, and the 1-bit image
 │                     # format GG expects. Imported by spotify_oled.py; keep them together
+├── docs/
+│   └── preview.png   # Example screens shown at the top of this README
 ├── README.md         # This file
 └── .gitignore        # Keeps Python's __pycache__ out of the repo
 ```
