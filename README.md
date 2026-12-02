@@ -11,6 +11,7 @@ Shows the song that just started in Spotify on your SteelSeries OLED screen, usi
   (e.g. `LOSSLESS`, `VERY HIGH 320KBPS`) in a tiny font
 - Draws the whole screen itself with built-in pixel fonts, so it uses the full display
 - Shows each new song for 8 seconds, then hands the screen back to the device
+- Press **Ctrl+Alt+Shift+N** any time to show the current song again (shows `PAUSED` if Spotify is paused)
 - No Spotify login, API keys or extra packages: Python standard library only
 - Designed and tested for the Arctis Nova Pro Omni base station
 
@@ -26,7 +27,8 @@ Shows the song that just started in Spotify on your SteelSeries OLED screen, usi
 ```
 gamesense-spotify/
 ├── spotify_oled.py   # Main script (run this): finds the Spotify song, reads the quality
-│                     # setting, talks to SteelSeries GG, shows each song for 8 s then clears
+│                     # setting, talks to SteelSeries GG, shows each song for 8 s then clears,
+│                     # and listens for the Ctrl+Alt+Shift+N shortcut
 ├── oled_screen.py    # Screen drawing only: pixel fonts, layout, and the 1-bit image
 │                     # format GG expects. Imported by spotify_oled.py; keep them together
 ├── docs/
@@ -42,6 +44,11 @@ python spotify_oled.py               # show each new song for 8 seconds
 python spotify_oled.py --seconds 0   # keep the song up while playing, clear when paused
 pythonw spotify_oled.py              # same, without a console window
 ```
+
+**Shortcut:** while the script runs, **Ctrl+Alt+Shift+N** shows the current song for 8 seconds,
+from any app. If another app already uses that combination, the script prints a warning and runs
+without it; change `HOTKEY_KEY` / `HOTKEY_NAME` near the top of `spotify_oled.py` to pick another
+letter. Tip: assign it to a spare key on a macro pad or mouse.
 
 In SteelSeries GG, turn **off** GG's built-in *Now Playing* app, otherwise it constantly
 redraws the screen over this one. This app shows up in GG → Engine → Apps as

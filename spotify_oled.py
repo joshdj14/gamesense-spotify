@@ -12,6 +12,8 @@ Usage:
     python spotify_oled.py               # show each new song for 8 seconds
     python spotify_oled.py --seconds 0   # keep the song up while playing, clear on pause
     pythonw spotify_oled.py              # run without a console window
+
+Press Ctrl+Alt+Shift+N any time to show the current song again.
 """
 
 import argparse
@@ -33,6 +35,11 @@ HEARTBEAT_SECONDS = 10.0
 # False: the script ends it with stop_game. Use only one: both at once makes the
 # device redraw twice. The Arctis Nova Pro base station ignores GG's timer, so False.
 USE_GG_TIMER = False
+
+# Keyboard shortcut that shows the current song on demand: Ctrl+Alt+Shift+N.
+HOTKEY_MODS = 0x1 | 0x2 | 0x4   # Alt | Ctrl | Shift
+HOTKEY_KEY = ord("N")
+HOTKEY_NAME = "Ctrl+Alt+Shift+N"
 CORE_PROPS = os.path.join(
     os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
     "SteelSeries", "SteelSeries Engine 3", "coreProps.json",
@@ -205,6 +212,32 @@ class GameSense:
 # ------------------------------------------------------------------- main ---
 
 
+class Hotkey:
+    """System-wide keyboard shortcut (Windows RegisterHotKey)."""
+    MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x4000
+    WM_HOTKEY, PM_REMOVE = 0x0312, 0x1
+
+    def __init__(self, mods, key):
+        self.ok = bool(user32.RegisterHotKey(None, 1, mods | self.MOD_NOREPEAT, key))
+
+    def pressed(self):
+        """True if the shortcut was pressed since the last check."""
+        msg = wt.MSG()
+        hit = False
+        while user32.PeekMessageW(ctypes.byref(msg), None, self.WM_HOTKEY, self.WM_HOTKEY, self.PM_REMOVE):
+            hit = True
+        return hit
+
+    def wait(self, seconds):
+        """Sleep up to `seconds`, returning early (True) if the shortcut is pressed."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.pressed():
+                return True
+            time.sleep(0.05)
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seconds", type=float, default=8,
@@ -212,13 +245,21 @@ def main():
                          "(0 = keep it up while playing, clear when paused)")
     args = ap.parse_args()
     persistent = args.seconds <= 0
+    hold = args.seconds if args.seconds > 0 else 8  # how long a shortcut press shows a paused song
+
+    hotkey = Hotkey(HOTKEY_MODS, HOTKEY_KEY)
+    if hotkey.ok:
+        print(f"Press {HOTKEY_NAME} to show the current song.", flush=True)
+    else:
+        print(f"{HOTKEY_NAME} is already used by another app; shortcut disabled.", flush=True)
 
     gs = GameSense(args.seconds)
     registered = False
     last_track = None   # last song seen playing
     shown = False       # is our screen currently up
-    shown_at = 0.0
+    expires = None      # when to clear it (None = when playback pauses)
     last_beat = 0.0
+    requested = False   # shortcut pressed
 
     while True:
         try:
@@ -227,40 +268,42 @@ def main():
                 registered = True
                 print("Registered with SteelSeries GG. Waiting for songs...", flush=True)
 
+            now = time.monotonic()
             track = current_track()
-            # Timed mode: show on song change only (pause/resume won't re-show).
-            # Persistent mode: also re-show after a pause, since we cleared it.
-            if track and (track != last_track or (persistent and not shown)):
+            # Show on a song change, on the shortcut, or (persistent mode) on resume.
+            if track and (track != last_track or requested or (persistent and not shown)):
                 quality = stream_quality()
                 print(f"Now playing: {track[1]} - {track[0]} [{quality or '?'}]", flush=True)
                 gs.show(*track, quality)
-                shown = True
-                shown_at = last_beat = time.monotonic()
-            elif not track and persistent and shown:
-                print("Paused - clearing screen", flush=True)
-                gs.clear()
-                shown = False
-            elif not persistent and shown and time.monotonic() - shown_at >= args.seconds:
-                # GG's timer has handed the screen back; otherwise do it ourselves.
-                if not USE_GG_TIMER:
+                shown, last_beat = True, now
+                expires = None if persistent else now + args.seconds
+            elif requested and last_track:
+                # Paused: show the last song with PAUSED in place of the quality.
+                print(f"Shortcut (paused): {last_track[1]} - {last_track[0]}", flush=True)
+                gs.show(*last_track, "PAUSED")
+                shown, last_beat, expires = True, now, now + hold
+            elif shown and ((expires is not None and now >= expires) or (expires is None and not track)):
+                # Time's up, or paused in persistent mode: hand the screen back.
+                if expires is None or not USE_GG_TIMER:
                     gs.clear()
                 shown = False
+            requested = False
             if track:
                 last_track = track
 
             # Only keep-alive while our screen is up, so a heartbeat can't bring it back.
-            if shown and time.monotonic() - last_beat > HEARTBEAT_SECONDS:
+            if shown and now - last_beat > HEARTBEAT_SECONDS:
                 gs.heartbeat()
-                last_beat = time.monotonic()
+                last_beat = now
         except Exception as e:  # GG not running, restarted, etc. -> retry
             if registered:
                 print(f"Lost connection to SteelSeries GG ({e}); retrying...", flush=True)
             registered = False
             shown = False
-            time.sleep(5)
+            hotkey.wait(5)
             continue
 
-        time.sleep(POLL_SECONDS)
+        requested = hotkey.wait(POLL_SECONDS)
 
 
 if __name__ == "__main__":
