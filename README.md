@@ -14,6 +14,7 @@ Shows the song that just started in Spotify on your SteelSeries OLED screen, usi
 - Draws the whole screen itself with built-in pixel fonts, so it uses the full display
 - Shows each new song for 8 seconds, then hands the screen back to the device
 - No Spotify login, API keys or extra packages: Python standard library only
+- Designed and tested for the Arctis Nova Pro Omni base station
 
 ## Requirements
 
