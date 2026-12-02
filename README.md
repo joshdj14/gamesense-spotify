@@ -62,3 +62,4 @@ Remove it with `Unregister-ScheduledTask -TaskName "Spotify OLED" -Confirm:$fals
 - Desktop app only (not the web player or other devices).
 - Accents are stripped; non-Latin characters show as `?`.
 - Ads show up as songs.
+- There is a slight flicker when transitioning from this UI to the default UI
