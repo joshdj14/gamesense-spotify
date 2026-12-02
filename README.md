@@ -1,40 +1,50 @@
-# Spotify → SteelSeries OLED
+# Now Playing → SteelSeries OLED
 
-Shows the song that just started in Spotify on your SteelSeries OLED screen, using the
+Shows the song or video that just started in **any app** (Spotify, YouTube in a browser, Apple Music,
+media players…) on your SteelSeries OLED screen, using the
 [GameSense SDK](https://github.com/SteelSeries/gamesense-sdk).
 
-![Two example screens: a short title at double size, and a long title wrapped onto two lines](docs/preview.png)
+![Two example screens: a Spotify song at double size with "SPOTIFY | LOSSLESS", and a browser video with a long title wrapped onto two lines and "CHROME"](docs/preview.png)
 
 *Rendered by the script's own drawing code at the Arctis Nova Pro base station's 128×52 resolution, scaled up 4×.*
 
-- Song title (big and bold when it fits), artist, and your Spotify streaming quality
-  (e.g. `LOSSLESS`, `VERY HIGH 320KBPS`) in a tiny font
+- Title (big and bold when it fits) and artist (or channel, for videos)
+- Bottom line in a tiny font: the app's name, plus your streaming quality for Spotify
+  (e.g. `SPOTIFY | LOSSLESS`, `SPOTIFY | VERY HIGH 320KBPS`, `CHROME`, `APPLE MUSIC`)
 - Draws the whole screen itself with built-in pixel fonts, so it uses the full display
 - Shows each new song for 8 seconds, then hands the screen back to the device
-- Press **Ctrl+Alt+Shift+N** any time to show the current song again (shows `PAUSED` if Spotify is paused)
-- No Spotify login, API keys or extra packages: Python standard library only
+- Press **Ctrl+Alt+Shift+N** any time to show what's playing again (shows `PAUSED` if playback is paused)
+- No logins or API keys
 - Designed and tested for the Arctis Nova Pro Omni base station
 
 ## Requirements
 
-- Windows, with the **Spotify desktop app** (regular or Microsoft Store version)
+- Windows
 - **SteelSeries GG** running
 - A SteelSeries device with an OLED (Apex keyboards, Rival mice, Arctis / GameDAC / Nova Pro base stations)
 - Python 3.8+
+- For apps other than Spotify, the pywinrt packages:
+
+  ```powershell
+  pip install -r requirements.txt
+  ```
+
+  Without them the script still runs, but only follows the **Spotify desktop app**.
 
 ## Files
 
 ```
 gamesense-spotify/
-├── spotify_oled.py   # Main script (run this): finds the Spotify song, reads the quality
-│                     # setting, talks to SteelSeries GG, shows each song for 8 s then clears,
-│                     # and listens for the Ctrl+Alt+Shift+N shortcut
-├── oled_screen.py    # Screen drawing only: pixel fonts, layout, and the 1-bit image
-│                     # format GG expects. Imported by spotify_oled.py; keep them together
+├── spotify_oled.py     # Main script (run this): finds what's playing, reads the Spotify quality
+│                       # setting, talks to SteelSeries GG, shows each song for 8 s then clears,
+│                       # and listens for the Ctrl+Alt+Shift+N shortcut
+├── oled_screen.py      # Screen drawing only: pixel fonts, layout, and the 1-bit image
+│                       # format GG expects. Imported by spotify_oled.py; keep them together
+├── requirements.txt    # Optional packages for reading any app's media (see Requirements)
 ├── docs/
-│   └── preview.png   # Example screens shown at the top of this README
-├── README.md         # This file
-└── .gitignore        # Keeps Python's __pycache__ out of the repo
+│   └── preview.png     # Example screens shown at the top of this README
+├── README.md           # This file
+└── .gitignore          # Keeps Python's __pycache__ out of the repo
 ```
 
 ## Usage
@@ -45,7 +55,7 @@ python spotify_oled.py --seconds 0   # keep the song up while playing, clear whe
 pythonw spotify_oled.py              # same, without a console window
 ```
 
-**Shortcut:** while the script runs, **Ctrl+Alt+Shift+N** shows the current song for 8 seconds,
+**Shortcut:** while the script runs, **Ctrl+Alt+Shift+N** shows what's playing for 8 seconds,
 from any app. If another app already uses that combination, the script prints a warning and runs
 without it; change `HOTKEY_KEY` / `HOTKEY_NAME` near the top of `spotify_oled.py` to pick another
 letter. Tip: assign it to a spare key on a macro pad or mouse.
@@ -68,17 +78,22 @@ Remove it with `Unregister-ScheduledTask -TaskName "Spotify OLED" -Confirm:$fals
 
 ## How it works
 
-- **Current song:** the Spotify window title is `Artist - Song` while playing, read via the Windows API (`ctypes`).
-- **Quality:** read from Spotify's `prefs` file (`audio.play_bitrate_enumeration`). This is
-  your *setting*, not a per-track check: if a song isn't available in lossless, Spotify
-  plays it lower and the screen still says `LOSSLESS`.
+- **What's playing:** Windows keeps one list of media sessions from every app that reports what
+  it's playing (the same list the volume popup and lock screen use). The script reads it through
+  pywinrt and picks the session that is playing, preferring the one Windows marks as current.
+  Without pywinrt it falls back to the Spotify window title, which is `Artist - Song` while playing.
+- **Quality (Spotify only):** read from Spotify's `prefs` file (`audio.play_bitrate_enumeration`).
+  This is your *setting*, not a per-track check: if a song isn't available in lossless, Spotify
+  plays it lower and the screen still says `SPOTIFY | LOSSLESS`.
 - **Screen:** `oled_screen.py` renders a 1-bit bitmap for every GameSense screen size
   (128×36, 128×40, 128×48, 128×52, 128×64) and GG picks the one matching your device.
   The Arctis Nova Pro base station uses 128×52 (the area below its status bar).
 
 ## Limitations
 
-- Desktop app only (not the web player or other devices).
+- Only apps that report to Windows' media controls show up (most browsers and players do).
+  Without pywinrt: Spotify desktop app only.
+- If two apps play at once, it shows the one Windows considers current.
 - Accents are stripped; non-Latin characters show as `?`.
 - Ads show up as songs.
 - There is a slight flicker when transitioning from this UI to the default UI

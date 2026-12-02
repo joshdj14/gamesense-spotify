@@ -1,0 +1,5 @@
+# Optional: lets the script read what's playing in ANY app (browsers, media players...).
+# Without these it still works, but only for the Spotify desktop app.
+winrt-runtime
+winrt-Windows.Media.Control
+winrt-Windows.Foundation

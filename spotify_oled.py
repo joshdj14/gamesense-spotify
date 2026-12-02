@@ -1,12 +1,15 @@
 """
-Spotify -> SteelSeries OLED (GameSense)
+Now Playing -> SteelSeries OLED (GameSense)
 
-Watches the Spotify desktop app and, every time a new song starts, shows the
-song title and artist on your SteelSeries OLED screen.
+Every time a new song or video starts in any app (Spotify, a browser, a media
+player...), shows the title and artist on your SteelSeries OLED screen. The small
+bottom line shows Spotify's streaming quality, or the app's name for other apps.
 
-No Spotify login or extra packages needed: it reads the Spotify window title
-("Artist - Song") using the Windows API, and talks to SteelSeries GG's local
-GameSense server.
+It reads Windows' shared media list (the one the volume popup shows) using the
+pywinrt packages:
+    pip install winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation
+Without them it falls back to Spotify only, read from the Spotify window title.
+No logins or API keys. Talks to SteelSeries GG's local GameSense server.
 
 Usage:
     python spotify_oled.py               # show each new song for 8 seconds
@@ -140,6 +143,94 @@ def current_track():
             return artist.strip(), title.strip()
     return None
 
+# ---------------------------------------------------- Any app (Windows) ---
+# Windows keeps one list of what's playing in every app (Spotify, browsers,
+# media players): the same one the volume popup and lock screen show. Reading it
+# needs the pywinrt packages; without them we fall back to Spotify only.
+
+try:
+    import asyncio
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as _SessionManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as _Status,
+    )
+    HAVE_MEDIA_API = True
+except ImportError:
+    HAVE_MEDIA_API = False
+
+# Friendly names for app IDs Windows reports (matched case-insensitively, by substring).
+APP_NAMES = [
+    ("spotify", "Spotify"), ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"),
+    ("308046b0af4a39cb", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vivaldi", "Vivaldi"),
+    ("applemusic", "Apple Music"), ("itunes", "iTunes"), ("zunemusic", "Media Player"),
+    ("zunevideo", "Media Player"), ("vlc", "VLC"), ("tidal", "Tidal"), ("deezer", "Deezer"),
+    ("amazon", "Amazon Music"), ("youtube", "YouTube"), ("soundcloud", "SoundCloud"),
+    ("foobar", "foobar2000"), ("winamp", "Winamp"), ("discord", "Discord"),
+]
+
+
+def _app_name(app_id):
+    low = app_id.lower()
+    for key, name in APP_NAMES:
+        if key in low:
+            return name
+    # e.g. "Publisher.App_hash!App" -> "App", "someplayer.exe" -> "Someplayer"
+    name = app_id.split("!")[-1].split("\\")[-1]
+    return name[:-4].title() if name.lower().endswith(".exe") else name
+
+
+class MediaWatcher:
+    """Reads what's playing in any app via Windows' media session list."""
+
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        self.manager = None
+
+    async def _read(self):
+        if self.manager is None:
+            self.manager = await _SessionManager.request_async()
+        sessions = list(self.manager.get_sessions())
+        current = self.manager.get_current_session()
+        if current is not None:  # prefer the session Windows considers current
+            sessions.sort(key=lambda s: s.source_app_user_model_id != current.source_app_user_model_id)
+        for s in sessions:
+            info = s.get_playback_info()
+            if info is None or info.playback_status != _Status.PLAYING:
+                continue
+            props = await s.try_get_media_properties_async()
+            if props is None or not props.title:
+                continue
+            return (props.artist or props.album_artist or "").strip(), props.title.strip(), \
+                _app_name(s.source_app_user_model_id)
+        return None
+
+    def now_playing(self):
+        try:
+            return self.loop.run_until_complete(self._read())
+        except Exception:
+            self.manager = None  # e.g. the media service restarted; reconnect next time
+            return None
+
+
+_watcher = MediaWatcher() if HAVE_MEDIA_API else None
+
+
+def now_playing():
+    """Return (artist, title, app) for whatever is playing, or None."""
+    if _watcher is not None:
+        return _watcher.now_playing()
+    track = current_track()
+    return (*track, "Spotify") if track else None
+
+
+def bottom_line(app):
+    """Small text under the song: the app's name, plus the quality for Spotify
+    (e.g. "SPOTIFY | LOSSLESS")."""
+    if app == "Spotify":
+        quality = stream_quality()
+        return f"SPOTIFY | {quality}" if quality else "SPOTIFY"
+    return app.upper()
+
 # -------------------------------------------------------------- GameSense ---
 
 
@@ -269,18 +360,18 @@ def main():
                 print("Registered with SteelSeries GG. Waiting for songs...", flush=True)
 
             now = time.monotonic()
-            track = current_track()
+            track = now_playing()   # (artist, title, app)
             # Show on a song change, on the shortcut, or (persistent mode) on resume.
             if track and (track != last_track or requested or (persistent and not shown)):
-                quality = stream_quality()
-                print(f"Now playing: {track[1]} - {track[0]} [{quality or '?'}]", flush=True)
-                gs.show(*track, quality)
+                line = bottom_line(track[2])
+                print(f"Now playing: {track[1]} - {track[0]} [{line}]", flush=True)
+                gs.show(track[0], track[1], line)
                 shown, last_beat = True, now
                 expires = None if persistent else now + args.seconds
             elif requested and last_track:
                 # Paused: show the last song with PAUSED in place of the quality.
                 print(f"Shortcut (paused): {last_track[1]} - {last_track[0]}", flush=True)
-                gs.show(*last_track, "PAUSED")
+                gs.show(last_track[0], last_track[1], "PAUSED")
                 shown, last_beat, expires = True, now, now + hold
             elif shown and ((expires is not None and now >= expires) or (expires is None and not track)):
                 # Time's up, or paused in persistent mode: hand the screen back.
