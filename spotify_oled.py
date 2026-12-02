@@ -29,6 +29,10 @@ GAME = "SPOTIFY_OLED"
 EVENT = "NOW_PLAYING"
 POLL_SECONDS = 1.0
 HEARTBEAT_SECONDS = 10.0
+# True: GG's own timer (length-millis) ends the song screen.
+# False: the script ends it with stop_game. Use only one: both at once makes the
+# device redraw twice. The Arctis Nova Pro base station ignores GG's timer, so False.
+USE_GG_TIMER = False
 CORE_PROPS = os.path.join(
     os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
     "SteelSeries", "SteelSeries Engine 3", "coreProps.json",
@@ -167,7 +171,7 @@ class GameSense:
         handlers = []
         for w, h in oled_screen.RESOLUTIONS:
             data = {"has-text": False, "image-data": [0] * (w * h // 8)}
-            if self.seconds > 0:
+            if self.seconds > 0 and USE_GG_TIMER:
                 data["length-millis"] = int(self.seconds * 1000)
             handlers.append({
                 "device-type": f"screened-{w}x{h}",
@@ -237,9 +241,9 @@ def main():
                 gs.clear()
                 shown = False
             elif not persistent and shown and time.monotonic() - shown_at >= args.seconds:
-                # Some devices (e.g. Nova Pro base station) ignore length-millis,
-                # so hand the screen back ourselves.
-                gs.clear()
+                # GG's timer has handed the screen back; otherwise do it ourselves.
+                if not USE_GG_TIMER:
+                    gs.clear()
                 shown = False
             if track:
                 last_track = track
