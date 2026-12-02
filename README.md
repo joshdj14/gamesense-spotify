@@ -23,6 +23,18 @@ Shows the song that just started in Spotify on your SteelSeries OLED screen, usi
 - A SteelSeries device with an OLED (Apex keyboards, Rival mice, Arctis / GameDAC / Nova Pro base stations)
 - Python 3.8+
 
+## Files
+
+```
+gamesense-spotify/
+├── spotify_oled.py   # Main script (run this): finds the Spotify song, reads the quality
+│                     # setting, talks to SteelSeries GG, shows each song for 8 s then clears
+├── oled_screen.py    # Screen drawing only: pixel fonts, layout, and the 1-bit image
+│                     # format GG expects. Imported by spotify_oled.py; keep them together
+├── README.md         # This file
+└── .gitignore        # Keeps Python's __pycache__ out of the repo
+```
+
 ## Usage
 
 ```powershell
