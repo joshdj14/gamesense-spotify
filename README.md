@@ -24,7 +24,7 @@ media players…) on your SteelSeries OLED screen, using the
 - Windows
 - **SteelSeries GG** running
 - A SteelSeries device with an OLED (Apex keyboards, Rival mice, Arctis / GameDAC / Nova Pro base stations)
-- Python 3.8+
+- Python 3.10+
 - For apps other than Spotify, the pywinrt packages:
 
   ```powershell
