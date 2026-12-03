@@ -1,5 +1,7 @@
 # Now Playing → SteelSeries OLED
 
+[![tests](https://github.com/joshdj14/gamesense-spotify/actions/workflows/tests.yml/badge.svg)](https://github.com/joshdj14/gamesense-spotify/actions/workflows/tests.yml)
+
 Shows the song or video that just started in **any app** (Spotify, YouTube in a browser, Apple Music,
 media players…) on your SteelSeries OLED screen, using the
 [GameSense SDK](https://github.com/SteelSeries/gamesense-sdk).
@@ -35,16 +37,29 @@ media players…) on your SteelSeries OLED screen, using the
 
 ```
 gamesense-spotify/
-├── spotify_oled.py     # Main script (run this): finds what's playing, reads the Spotify quality
-│                       # setting, talks to SteelSeries GG, shows each song for 8 s then clears,
-│                       # and listens for the Ctrl+Alt+Shift+N shortcut
-├── oled_screen.py      # Screen drawing only: pixel fonts, layout, and the 1-bit image
-│                       # format GG expects. Imported by spotify_oled.py; keep them together
-├── requirements.txt    # Optional packages for reading any app's media (see Requirements)
+├── spotify_oled.py       # Main script (run this): finds what's playing, reads the Spotify quality
+│                         # setting, talks to SteelSeries GG, shows each song for 8 s then clears,
+│                         # and listens for the Ctrl+Alt+Shift+N shortcut
+├── oled_screen.py        # Screen drawing only: pixel fonts, layout, and the 1-bit image
+│                         # format GG expects. Imported by spotify_oled.py; keep them together
+├── requirements.txt      # Optional packages for reading any app's media (see Requirements)
+├── requirements-dev.txt  # pytest, for running the tests
+├── pytest.ini            # Test settings
+├── tests/                # Unit tests (no device, GG or Windows needed)
+│   ├── test_oled_screen.py   # fonts, character fallback, truncation/wrapping, image bytes
+│   ├── test_formatting.py    # footer text, window titles, quality setting, app names
+│   ├── test_display.py       # 8-second timing, shortcut, PAUSED, heartbeat (fake clock)
+│   ├── test_gamesense.py     # GameSense requests (fake HTTP)
+│   ├── test_media.py         # Windows media sessions (fake winrt)
+│   ├── fakes.py              # Fake GameSense used by the tests
+│   └── conftest.py
 ├── docs/
-│   └── preview.png     # Example screens shown at the top of this README
-├── README.md           # This file
-└── .gitignore          # Keeps Python's __pycache__ out of the repo
+│   ├── preview.png       # Example screens shown at the top of this README
+│   └── HARDWARE_TESTS.md # Manual checklist for what only the device can show
+├── .github/workflows/
+│   └── tests.yml         # Runs the tests on GitHub (Windows + Linux) on every push
+├── README.md             # This file
+└── .gitignore            # Keeps Python's __pycache__ out of the repo
 ```
 
 ## Usage
@@ -88,6 +103,21 @@ Remove it with `Unregister-ScheduledTask -TaskName "Spotify OLED" -Confirm:$fals
 - **Screen:** `oled_screen.py` renders a 1-bit bitmap for every GameSense screen size
   (128×36, 128×40, 128×48, 128×52, 128×64) and GG picks the one matching your device.
   The Arctis Nova Pro base station uses 128×52 (the area below its status bar).
+
+## Testing
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests cover the drawing, the text that goes on screen, the 8-second timing and the shortcut.
+The device, SteelSeries GG and Windows' media list are all faked, so the tests run anywhere,
+including on Linux. GitHub Actions runs them on every push.
+
+Some things can only be checked on the device itself: flicker, how screens switch, and what
+Spotify really reports. Those are in [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md). Run
+through that list before pushing changes to the script.
 
 ## Limitations
 

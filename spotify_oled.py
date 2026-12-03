@@ -20,10 +20,11 @@ Press Ctrl+Alt+Shift+N any time to show the current song again.
 """
 
 import argparse
+import asyncio
 import ctypes
-import ctypes.wintypes as wt
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -50,10 +51,17 @@ CORE_PROPS = os.path.join(
 
 # ---------------------------------------------------------------- Spotify ---
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+# Windows-only pieces are loaded only on Windows, so the module (and its pure
+# logic) can be imported and tested anywhere, e.g. on a Linux CI runner.
+IS_WINDOWS = sys.platform == "win32"
+if IS_WINDOWS:
+    import ctypes.wintypes as wt
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+else:
+    wt = user32 = kernel32 = EnumWindowsProc = None
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
 def _process_name(pid):
@@ -71,6 +79,8 @@ def _process_name(pid):
 
 
 def spotify_window_titles():
+    if not IS_WINDOWS:
+        return []
     titles = []
     name_cache = {}
 
@@ -115,32 +125,48 @@ def _prefs_files():
     return sorted(files, key=os.path.getmtime, reverse=True)
 
 
+def parse_quality(prefs_lines):
+    """Quality name from the lines of a Spotify prefs file, e.g. 'LOSSLESS', or ''."""
+    prefs = dict(line.strip().split("=", 1) for line in prefs_lines if "=" in line)
+    # Desktop is usually on Wi-Fi/Ethernet ("non metered"); fall back to the general one.
+    for key in ("audio.play_bitrate_non_metered_enumeration", "audio.play_bitrate_enumeration"):
+        if key in prefs:
+            try:
+                n = int(prefs[key])
+            except ValueError:
+                continue
+            return QUALITY_NAMES.get(n, f"Quality {n}")
+    return ""
+
+
 def stream_quality():
     """Return the streaming quality Spotify is set to, e.g. 'LOSSLESS', or ''."""
     for path in _prefs_files():
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
-                prefs = dict(line.strip().split("=", 1) for line in f if "=" in line)
+                quality = parse_quality(f)
         except OSError:
             continue
-        # Desktop is usually on Wi-Fi/Ethernet ("non metered"); fall back to the general one.
-        for key in ("audio.play_bitrate_non_metered_enumeration", "audio.play_bitrate_enumeration"):
-            if key in prefs:
-                try:
-                    n = int(prefs[key])
-                except ValueError:
-                    continue
-                return QUALITY_NAMES.get(n, f"Quality {n}")
+        if quality:
+            return quality
     return ""
+
+
+def parse_window_title(title):
+    """(artist, song) from a Spotify window title, or None when it isn't playing.
+    While paused/idle the title is "Spotify", "Spotify Free" or "Spotify Premium"."""
+    if " - " in title and not title.startswith("Spotify"):
+        artist, song = title.split(" - ", 1)
+        return artist.strip(), song.strip()
+    return None
 
 
 def current_track():
     """Return (artist, title) if Spotify is playing, else None."""
     for t in spotify_window_titles():
-        # While paused/idle the title is "Spotify", "Spotify Free", "Spotify Premium".
-        if " - " in t and not t.startswith("Spotify"):
-            artist, title = t.split(" - ", 1)
-            return artist.strip(), title.strip()
+        track = parse_window_title(t)
+        if track:
+            return track
     return None
 
 # ---------------------------------------------------- Any app (Windows) ---
@@ -149,7 +175,6 @@ def current_track():
 # needs the pywinrt packages; without them we fall back to Spotify only.
 
 try:
-    import asyncio
     from winrt.windows.media.control import (
         GlobalSystemMediaTransportControlsSessionManager as _SessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as _Status,
@@ -223,13 +248,23 @@ def now_playing():
     return (*track, "Spotify") if track else None
 
 
-def bottom_line(app):
+def format_footer(app, quality=""):
     """Small text under the song: the app's name, plus the quality for Spotify
-    (e.g. "SPOTIFY | LOSSLESS")."""
+    (e.g. "SPOTIFY | LOSSLESS"). Pure: the quality is passed in."""
     if app == "Spotify":
-        quality = stream_quality()
         return f"SPOTIFY | {quality}" if quality else "SPOTIFY"
     return app.upper()
+
+
+def bottom_line(app):
+    """format_footer() with Spotify's quality read from its prefs file."""
+    return format_footer(app, stream_quality() if app == "Spotify" else "")
+
+
+def format_console(track, footer):
+    """The line printed for each new song, e.g. 'Now playing: Song - Artist [SPOTIFY | LOSSLESS]'."""
+    artist, title = track[0], track[1]
+    return f"Now playing: {title} - {artist} [{footer}]"
 
 # -------------------------------------------------------------- GameSense ---
 
@@ -329,14 +364,65 @@ class Hotkey:
         return False
 
 
+class Display:
+    """Decides when our screen goes up and comes down. Pure logic: the clock,
+    the track and the shortcut are passed in, and GameSense calls go to `gs`.
+
+    step(now, track, requested) runs once per poll:
+      track     = (artist, title, app) for what's playing, or None
+      requested = the shortcut was pressed since the last step
+    """
+
+    def __init__(self, gs, seconds, footer=bottom_line, use_gg_timer=USE_GG_TIMER, log=print):
+        self.gs, self.seconds, self.footer = gs, seconds, footer
+        self.use_gg_timer, self.log = use_gg_timer, log
+        self.persistent = seconds <= 0
+        self.hold = seconds if seconds > 0 else 8  # how long a shortcut press shows a paused song
+        self.last_track = None   # last song seen playing
+        self.shown = False       # is our screen currently up
+        self.expires = None      # when to clear it (None = when playback pauses)
+        self.last_beat = 0.0
+
+    def reset(self):
+        """After losing GG: whatever was on screen is gone."""
+        self.shown = False
+
+    def step(self, now, track, requested=False):
+        gs = self.gs
+        # Show on a song change, on the shortcut, or (persistent mode) on resume.
+        if track and (track != self.last_track or requested or (self.persistent and not self.shown)):
+            line = self.footer(track[2])
+            self.log(format_console(track, line))
+            gs.show(track[0], track[1], line)
+            self.shown, self.last_beat = True, now
+            self.expires = None if self.persistent else now + self.seconds
+        elif requested and self.last_track:
+            # Paused: show the last song with PAUSED in place of the quality.
+            last = self.last_track
+            self.log(f"Shortcut (paused): {last[1]} - {last[0]}")
+            gs.show(last[0], last[1], "PAUSED")
+            self.shown, self.last_beat, self.expires = True, now, now + self.hold
+        elif self.shown and ((self.expires is not None and now >= self.expires)
+                             or (self.expires is None and not track)):
+            # Time's up, or paused in persistent mode: hand the screen back.
+            if self.expires is None or not self.use_gg_timer:
+                gs.clear()
+            self.shown = False
+        if track:
+            self.last_track = track
+
+        # Only keep-alive while our screen is up, so a heartbeat can't bring it back.
+        if self.shown and now - self.last_beat > HEARTBEAT_SECONDS:
+            gs.heartbeat()
+            self.last_beat = now
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seconds", type=float, default=8,
                     help="show each new song for this many seconds "
                          "(0 = keep it up while playing, clear when paused)")
     args = ap.parse_args()
-    persistent = args.seconds <= 0
-    hold = args.seconds if args.seconds > 0 else 8  # how long a shortcut press shows a paused song
 
     hotkey = Hotkey(HOTKEY_MODS, HOTKEY_KEY)
     if hotkey.ok:
@@ -345,11 +431,8 @@ def main():
         print(f"{HOTKEY_NAME} is already used by another app; shortcut disabled.", flush=True)
 
     gs = GameSense(args.seconds)
+    display = Display(gs, args.seconds, log=lambda msg: print(msg, flush=True))
     registered = False
-    last_track = None   # last song seen playing
-    shown = False       # is our screen currently up
-    expires = None      # when to clear it (None = when playback pauses)
-    last_beat = 0.0
     requested = False   # shortcut pressed
 
     while True:
@@ -358,39 +441,13 @@ def main():
                 gs.register()
                 registered = True
                 print("Registered with SteelSeries GG. Waiting for songs...", flush=True)
-
-            now = time.monotonic()
-            track = now_playing()   # (artist, title, app)
-            # Show on a song change, on the shortcut, or (persistent mode) on resume.
-            if track and (track != last_track or requested or (persistent and not shown)):
-                line = bottom_line(track[2])
-                print(f"Now playing: {track[1]} - {track[0]} [{line}]", flush=True)
-                gs.show(track[0], track[1], line)
-                shown, last_beat = True, now
-                expires = None if persistent else now + args.seconds
-            elif requested and last_track:
-                # Paused: show the last song with PAUSED in place of the quality.
-                print(f"Shortcut (paused): {last_track[1]} - {last_track[0]}", flush=True)
-                gs.show(last_track[0], last_track[1], "PAUSED")
-                shown, last_beat, expires = True, now, now + hold
-            elif shown and ((expires is not None and now >= expires) or (expires is None and not track)):
-                # Time's up, or paused in persistent mode: hand the screen back.
-                if expires is None or not USE_GG_TIMER:
-                    gs.clear()
-                shown = False
+            display.step(time.monotonic(), now_playing(), requested)
             requested = False
-            if track:
-                last_track = track
-
-            # Only keep-alive while our screen is up, so a heartbeat can't bring it back.
-            if shown and now - last_beat > HEARTBEAT_SECONDS:
-                gs.heartbeat()
-                last_beat = now
         except Exception as e:  # GG not running, restarted, etc. -> retry
             if registered:
                 print(f"Lost connection to SteelSeries GG ({e}); retrying...", flush=True)
             registered = False
-            shown = False
+            display.reset()
             hotkey.wait(5)
             continue
 

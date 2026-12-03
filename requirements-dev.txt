@@ -1,0 +1,3 @@
+# For running the tests: python -m pip install -r requirements-dev.txt
+# The optional Windows media packages (requirements.txt) are NOT needed: the tests fake them.
+pytest>=8
